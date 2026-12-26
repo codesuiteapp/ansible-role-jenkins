@@ -10,7 +10,9 @@ services:
       - JAVA_OPTS="-Djava.awt.headless=true -Dcom.sun.akuma.Daemon=daemonized"
       # - JAVA_OPTS="-Djava.awt.headless=true -Dcom.sun.akuma.Daemon=daemonized -Dcasc.jenkins.config=/var/jenkins_home/casc_configs/jenkins.yml"
       - TZ=Asia/Seoul
+{% if use_traefik or use_flame %}
     labels:
+{% endif %}
 {% if use_traefik %}
       - "traefik.enable=true"
       - "traefik.http.routers.jenkins.entrypoints=web,websecure"
