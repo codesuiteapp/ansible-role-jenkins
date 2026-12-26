@@ -673,3 +673,11 @@ ansible-galaxy install --force codesuiteapp.jenkins
 ---
 
 **마지막 업데이트**: 2025-11-02
+
+## Deployment notes
+
+AWS files are managed only with use_aws enabled. aws_profile defaults to env_profile. Supply both registry credentials for private images or authenticate before running the role.
+
+## Deployment notes
+
+Requires community.docker >= 3.6 and the Docker Compose v2 CLI plugin. The module uses Docker CLI discovery instead of docker_compose_bin. Provision the external network first if use_dkr_net is enabled. The role reconciles the project without running compose down.

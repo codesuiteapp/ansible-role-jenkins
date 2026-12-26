@@ -33,29 +33,35 @@
     mode: '0700'
   loop:
     - "{{ jenkins_home }}/.aws/"
-  when: use_aws
+  when: use_aws | bool
 
 - name: Create and populate AWS Config file
   ansible.builtin.blockinfile:
     path: "{{ jenkins_home }}/.aws/config"
+    owner: "{{ adm_user }}"
+    group: "{{ adm_group }}"
     create: yes
     mode: '0600'
     block: |
       [profile {{ aws_profile }}]
       region = ap-northeast-2
       output = json
-  register: result
+  when: use_aws | bool
 
 - name: Create and populate AWS Credentials file
   ansible.builtin.blockinfile:
     path: "{{ jenkins_home }}/.aws/credentials"
+    owner: "{{ adm_user }}"
+    group: "{{ adm_group }}"
     create: yes
     mode: '0600'
     block: |
       [{{ aws_profile }}]
       aws_access_key_id = {{ enc_access_key }}
       aws_secret_access_key = {{ enc_secret_access_key }}
-  when: enc_access_key is defined and enc_secret_access_key is defined
+  no_log: true
+  diff: false
+  when: use_aws | bool and enc_access_key is defined and enc_secret_access_key is defined
 
 - name: Create ArgoCD directory
   ansible.builtin.file:
@@ -73,6 +79,8 @@
   ansible.builtin.file:
     path: "{{ item }}"
     state: touch
+    modification_time: preserve
+    access_time: preserve
     mode: '0600'
   loop:
     - "{{ jenkins_home }}/argocd/config"
@@ -82,6 +90,8 @@
   ansible.builtin.file:
     path: "{{ item }}"
     state: touch
+    modification_time: preserve
+    access_time: preserve
     mode: '0600'
   loop:
     - "{{ jenkins_home }}/kubeconfig"
@@ -102,6 +112,8 @@
   ansible.builtin.file:
     path: "{{ item }}"
     state: touch
+    modification_time: preserve
+    access_time: preserve
     mode: '0600'
   loop:
     - "{{ jenkins_home }}/.ssh/id_rsa"
@@ -114,32 +126,23 @@
     dest: "{{ item.dest }}"
     owner: "{{ adm_user }}"
     group: "{{ adm_group }}"
-    mode: '0644'
-    backup: true
+    mode: "{{ '0600' if item.src in ['.env.j2', 'docker-compose.yml.j2', 'settings.xml.j2'] else '0644' }}"
+    backup: false
+  diff: false
   loop:
     - { src: '.env.j2', dest: '{{ jenkins_home }}/.env' }
     - { src: 'docker-compose.yml.j2', dest: '{{ jenkins_home }}/docker-compose.yml' }
     - { src: 'gitconfig.j2', dest: '{{ jenkins_home }}/gitconfig' }
     - { src: 'settings.xml.j2', dest: '{{ jenkins_home }}/settings.xml' }
+  register: jenkins_files
 
-- name: Install Docker SDK for Python
-  ansible.builtin.pip:
-    name: docker
-    state: present
-  when: ansible_pkg_mgr != "pacman"
-  ignore_errors: true
-
-- name: Log into docker server
+- name: Authenticate only when registry credentials are supplied
   community.docker.docker_login:
-    # registry_url: "{{ image_registry_server }}"
+    registry_url: "{{ 'ghcr.io' if docker_type == 'ghcr.io' else omit }}"
     username: "{{ dkr_username }}"
     password: "{{ dkr_passwd }}"
-    reauthorize: true
-  when: docker_type != 'ghcr.io'
-
-- name: Login to docker [ghcr.io]
-  ansible.builtin.shell: echo {{ dkr_passwd }} | docker login ghcr.io -u {{ dkr_username }} --password-stdin
-  when: docker_type == 'ghcr.io'
+  when: dkr_username is defined and dkr_passwd is defined
+  no_log: true
 
 - name: Pull jenkins image from {{ image_registry_server }}
   community.docker.docker_image:
@@ -158,13 +161,9 @@
   when:
     - image_registry_server2 is defined
     - tag_image | bool
-  register: result
-  ignore_errors: true
 
-- name: Print variables
-  ansible.builtin.debug:
-    var: result
-
-- name: Restart jenkins
-  ansible.builtin.meta: flush_handlers
-  notify: Restart jenkins
+- name: Ensure jenkins is running and apply changed configuration
+  community.docker.docker_compose_v2:
+    project_src: "{{ jenkins_home }}"
+    state: present
+    recreate: "{{ 'always' if (jenkins_files.changed) else 'auto' }}"
